@@ -80,7 +80,8 @@ export function DashboardAnsicht({
       />
 
       <Abschnitt titel="Zusammenhänge">
-        <InsightCards />
+        {/* lädt clientseitig: nach einem Sync (neuer Stand) neu laden */}
+        <InsightCards key={d.letzterSync ?? "ohne-sync"} />
       </Abschnitt>
 
       <Gesamtbilanz allTime={d.allTime} seitText={d.allTime.seit ? `seit ${formatDatumLang(d.allTime.seit)}` : null} />

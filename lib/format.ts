@@ -150,3 +150,30 @@ export function tageszeitGruss(stunde: number): string {
   if (stunde >= 17 && stunde < 23) return "Guten Abend";
   return "Hallo, Nachteule";
 }
+
+const ZUERICH_DATUM = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Zurich",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const ZUERICH_ZEIT = new Intl.DateTimeFormat("de-CH", {
+  timeZone: "Europe/Zurich",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Datenstand des letzten Syncs in Europe/Zurich: „Stand 06:35" (heute),
+ * „Stand gestern 19:42", sonst „Stand 28.11. 19:42".
+ */
+export function syncStandText(zeitpunktMs: number, jetzt: number): string {
+  const tag = ZUERICH_DATUM.format(new Date(zeitpunktMs));
+  const zeit = ZUERICH_ZEIT.format(new Date(zeitpunktMs));
+  const diff = tageDiff(tag, ZUERICH_DATUM.format(new Date(jetzt)));
+  if (diff <= 0) return `Stand ${zeit}`;
+  if (diff === 1) return `Stand gestern ${zeit}`;
+  const [, m, t] = tag.split("-");
+  return `Stand ${Number(t)}.${Number(m)}. ${zeit}`;
+}

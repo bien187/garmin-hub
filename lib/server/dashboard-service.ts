@@ -64,6 +64,8 @@ export interface DashboardDaten {
   gewicht: GewichtKurz | null;
   /** Gesundheitswerte der letzten 15 Tage inkl. heute (Trends gegen 7 Tage) */
   gesundheitVerlauf: TagesGesundheit[];
+  /** Zeitpunkt (ISO) des letzten erfolgreichen Aktivitäten-/Gesundheits-Syncs, manuell oder per Cron; fehlt in der Demo */
+  letzterSync?: string | null;
 }
 
 export interface DashboardAktivitaet {
@@ -172,6 +174,7 @@ export async function ladeDashboard(): Promise<DashboardDaten> {
       summenRows,
       dauerRows,
       wochenPlan,
+      syncRows,
     ] = await Promise.all([
         db
           .select()
@@ -270,6 +273,11 @@ export async function ladeDashboard(): Promise<DashboardDaten> {
                 )
               )
           : Promise.resolve([] as { datum: string; typ: string; titel: string; status: string }[]),
+        /* Datenstand: wann zuletzt Aktivitäten/Gesundheit geholt wurden */
+        db
+          .select({ aktualisiert: tables.syncState.aktualisiert })
+          .from(tables.syncState)
+          .where(inArray(tables.syncState.key, ["activities", "health"])),
       ]);
 
     const gewicht = gewichtKurzAus(await ladeGewicht(), heute);
@@ -277,6 +285,7 @@ export async function ladeDashboard(): Promise<DashboardDaten> {
     const aerobeLeistung = await ladeAerobeLeistung(heute).catch(() => null);
 
     const h = healthRows.find((r) => r.datum === heute);
+    const letzterSyncMs = Math.max(0, ...syncRows.map((r) => new Date(r.aktualisiert).getTime() || 0));
     const letzterTag = fitnessRows[fitnessRows.length - 1];
 
     const vorMontag = addTage(montag, -7);
@@ -353,6 +362,7 @@ export async function ladeDashboard(): Promise<DashboardDaten> {
         stress: r.stressAvg,
         schlafScore: r.schlafScore,
       })),
+      letzterSync: letzterSyncMs > 0 ? new Date(letzterSyncMs).toISOString() : null,
     };
   } catch {
     return LEER;

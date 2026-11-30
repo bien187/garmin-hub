@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { setzeSyncLaeuft } from "@/lib/sync-laeuft";
 
 type SyncPhase =
   | "idle"
@@ -22,20 +23,34 @@ type SyncPhase =
  * Nach „health" folgen die Wägungen der Waage („gewicht") und der
  * Schlaf-Backfill („schlaf") mit Fortschritt x/y;
  * ist er einmal durch, antwortet die Bridge sofort mit hasMore=false.
+ * Danach lädt die Seite die neuen Daten (router.refresh in einer Transition);
+ * der Knopf bleibt aktiv („Aktualisiere"), bis sie wirklich angezeigt werden.
  * Zusätzlich Pull-to-Refresh auf Mobile (Overscroll am Seitenanfang).
+ *
+ * `stand`: fertiger Text zum letzten Sync (z.B. „Stand 06:35"), auch vom
+ * nächtlichen Cron — im Ruhezustand neben dem Symbol.
  */
-export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
+export function SyncButton({ kompakt = false, stand = null }: { kompakt?: boolean; stand?: string | null }) {
   const router = useRouter();
   const [phase, setPhase] = useState<SyncPhase>("idle");
   const [chunks, setChunks] = useState(0);
   const [schlaf, setSchlaf] = useState<{ erledigt: number; gesamt: number } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const laeuft = phase !== "idle" && phase !== "fehler";
+  const [aktualisiert, starteAktualisierung] = useTransition();
+  const laeuft = (phase !== "idle" && phase !== "fehler") || aktualisiert;
   const laeuftRef = useRef(false);
+
+  // Automatische Aktualisierungen (DashboardAktuell) ruhen, bis die Daten da sind
+  useEffect(() => {
+    setzeSyncLaeuft(laeuft);
+  }, [laeuft]);
+  useEffect(() => () => setzeSyncLaeuft(false), []);
 
   const sync = useCallback(async () => {
     if (laeuftRef.current) return;
     laeuftRef.current = true;
+    setzeSyncLaeuft(true);
+    let datenGeschrieben = false;
     setFehler(null);
     setChunks(0);
     setSchlaf(null);
@@ -72,6 +87,7 @@ export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
             });
           }
           hasMore = Boolean(data.hasMore);
+          datenGeschrieben = true;
           schutz++;
           setChunks((c) => c + 1);
         }
@@ -83,7 +99,6 @@ export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
         body: JSON.stringify({ typ: "finalize" }),
       });
       if (!finalisiert.ok) throw new Error('Berechnung fehlgeschlagen. Bitte erneut synchronisieren.');
-      router.refresh();
       if (schlafFehler) {
         setFehler(schlafFehler);
         setPhase("fehler");
@@ -95,6 +110,10 @@ export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
       setPhase("fehler");
     } finally {
       laeuftRef.current = false;
+      // Neue Rohdaten liegen schon in der DB — auch nach einem Fehler in einer
+      // späteren Phase anzeigen. Die Transition hält den Knopf aktiv, bis die
+      // frisch gerenderte Seite steht.
+      if (datenGeschrieben) starteAktualisierung(() => router.refresh());
     }
   }, [router]);
 
@@ -140,16 +159,18 @@ export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
           ? `Gesundheit ${chunks}`
           : phase === "gewicht"
             ? "Gewicht"
-          : phase === "schlaf"
-            ? schlaf && schlaf.gesamt > 0
-              ? `Schlaf-Historie ${schlaf.erledigt}/${schlaf.gesamt}`
-              : "Schlaf-Historie"
-            : phase === "finalize"
-              ? "Berechne"
-              : null;
+            : phase === "schlaf"
+              ? schlaf && schlaf.gesamt > 0
+                ? `Schlaf-Historie ${schlaf.erledigt}/${schlaf.gesamt}`
+                : "Schlaf-Historie"
+              : phase === "finalize"
+                ? "Berechne"
+                : aktualisiert
+                  ? "Aktualisiere"
+                  : null;
 
   if (kompakt) {
-    // Dashboard: reiner Icon-Button (44×44), Zähler nur während des Syncs
+    // Dashboard: Icon-Button (44×44); im Ruhezustand der Datenstand, sonst der Zähler
     return (
       <div className="flex flex-col items-end gap-1">
         <button
@@ -161,10 +182,12 @@ export function SyncButton({ kompakt = false }: { kompakt?: boolean }) {
             phase === "fehler" && "text-status-red"
           )}
         >
-          <RefreshCw className={cn("size-[18px]", laeuft && "gh-spin")} strokeWidth={1.8} />
-          {zaehler && (
+          {zaehler ? (
             <span className="stat-mono text-xs tabular-nums">{zaehler}</span>
+          ) : (
+            stand && <span className="text-xs tabular-nums">{stand}</span>
           )}
+          <RefreshCw className={cn("size-[18px]", laeuft && "gh-spin")} strokeWidth={1.8} />
         </button>
         {fehler && <p className="max-w-56 text-right text-xs text-status-red">{fehler}</p>}
       </div>

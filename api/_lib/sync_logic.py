@@ -42,11 +42,17 @@ def encode_polyline(points):
 # ---------------------------------------------------------------- Aktivitäten
 
 
-def _aktivitaet_upsert(con, a):
+def _aktivitaet_upsert(con, a) -> bool:
+    """Summary einer Aktivität schreiben. Rückgabe: neu oder geändert.
+
+    Unveränderte Aktivitäten (gleiche Garmin-Summary) bleiben unangetastet,
+    auch synced_at: Daran hängt die Aerobic-Analyse (neu analysiert wird nur,
+    was sich geändert hat), und der inkrementelle Sync sieht bei jedem Lauf
+    die neuesten Aktivitäten erneut."""
     speed = a.get("averageSpeed") or 0
     pace = (1000.0 / speed) if speed > 0.5 else None
     start = a.get("startTimeGMT")  # "2026-07-16 06:12:00"
-    con.run(
+    rows = con.run(
         """
         INSERT INTO activities (id, typ, name, start_zeit, dauer_s, distanz_m,
             hm_auf, hm_ab, avg_hr, max_hr, avg_pace, kalorien, avg_kadenz,
@@ -66,6 +72,8 @@ def _aktivitaet_upsert(con, a):
             trainingseffekt_anaerob = excluded.trainingseffekt_anaerob,
             vo2max_wert = excluded.vo2max_wert, raw = excluded.raw,
             synced_at = now()
+        WHERE activities.raw IS DISTINCT FROM excluded.raw
+        RETURNING id
         """,
         id=a["activityId"],
         typ=(a.get("activityType") or {}).get("typeKey", "unknown"),
@@ -86,6 +94,7 @@ def _aktivitaet_upsert(con, a):
         geraet=str(a.get("deviceId") or ""),
         raw=json.dumps(a),
     )
+    return bool(rows)
 
 
 def _hat_streams(con, activity_id) -> bool:
@@ -214,8 +223,15 @@ def _lade_kraft_saetze(con, garmin, activity_id):
         i += 1
 
 
+def _hat_kraft_saetze(con, activity_id) -> bool:
+    rows = con.run(
+        "SELECT 1 FROM strength_sets WHERE activity_id = :id LIMIT 1", id=activity_id
+    )
+    return bool(rows)
+
+
 def _verarbeite_aktivitaet(con, garmin, a):
-    _aktivitaet_upsert(con, a)
+    geaendert = _aktivitaet_upsert(con, a)
     aid = a["activityId"]
     typ = (a.get("activityType") or {}).get("typeKey", "")
     hat_gps = a.get("hasPolyline") or a.get("distance")
@@ -224,7 +240,11 @@ def _verarbeite_aktivitaet(con, garmin, a):
             _lade_streams(con, garmin, aid)
         except Exception:
             pass  # Streams sind optional — Summary ist gesichert
-    if "strength" in typ or "fitness" in typ:
+    # Sätze nur bei neuen/geänderten Aktivitäten nachladen: Korrigierte Sätze
+    # in Garmin ändern auch die Summary (summarizedExerciseSets, totalSets).
+    if ("strength" in typ or "fitness" in typ) and (
+        geaendert or not _hat_kraft_saetze(con, aid)
+    ):
         _lade_kraft_saetze(con, garmin, aid)
 
 

@@ -198,12 +198,17 @@ Der Sync läuft inkrementell und in Chunks, damit er die 60 Sekunden einer
 Vercel-Function nicht überschreitet. Jeder Aufruf verarbeitet höchstens 12
 Aktivitäten, 7 Gesundheitstage, 6 Gewichtsblöcke à 90 Tage oder 15 Schlafnächte
 und meldet `hasMore`. Der Sync-Knopf ruft weiter auf, bis alles da ist, und zeigt
-den Fortschritt. Zwischen den Garmin-Anfragen liegen etwa 350 ms Pause.
+den Fortschritt. Zwischen den Garmin-Anfragen liegen etwa 350 ms Pause. Bereits
+bekannte, unveränderte Aktivitäten schreibt der Sync nicht erneut (und lädt ihre
+Kraft-Sätze nicht noch einmal), damit ein Sync ohne Neues nur Sekunden dauert.
+Nach dem Sync bleibt der Knopf aktiv („Aktualisiere"), bis die neuen Daten auf
+dem Dashboard stehen; daneben steht der Datenstand („Stand 06:35").
 
-Ein **täglicher Cron** (05:00 UTC) synchronisiert Aktivitäten, Herzfrequenzzonen,
-die letzten Gesundheitstage und neue Wägungen. Danach berechnet `recomputeAll()`
-Fitness, Muskelstatus, Laufmodell und Schlafaufbereitung neu; sonntags plant der
-Cron die Folgewoche.
+Ein **täglicher Cron** (05:00 UTC, auf Hobby irgendwann in dieser Stunde)
+synchronisiert Aktivitäten, die letzten Gesundheitstage mit Schlaf, neue Wägungen
+und Herzfrequenzzonen — nach 32 s ist Schluss, damit danach `recomputeAll()`
+(Fitness, Muskelstatus, Laufmodell, Schlafaufbereitung) und die Plananpassung
+sicher in die 60 s passen; sonntags plant der Cron die Folgewoche.
 
 ### Offline-Funktionen und PWA
 
@@ -419,7 +424,10 @@ Bestehende Installationen brauchen für das Smart Weight Tracking einmalig
 andere läuft unverändert.
 
 Der Cron steht in [`vercel.json`](vercel.json) (`0 5 * * *` auf `/api/cron/daily`);
-Vercel sendet dabei automatisch `Authorization: Bearer $CRON_SECRET`.
+Vercel sendet dabei automatisch `Authorization: Bearer $CRON_SECRET`. Ebenfalls dort:
+`"regions": ["dub1"]` — die Functions laufen in Dublin neben der Supabase-Datenbank
+(eu-west-1). Liegt die Datenbank in einer anderen Region, die passende
+Vercel-Region eintragen; jede DB-Abfrage über den Atlantik kostet sonst rund 80 ms.
 
 > [!IMPORTANT]
 > Vercel Hobby erlaubt höchstens **12 Serverless Functions** pro Deployment. Next.js
